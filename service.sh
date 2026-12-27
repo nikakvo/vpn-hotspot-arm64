@@ -61,8 +61,8 @@ INO_PID=""; INO_N=0; INO_FOR=""
 FEED_N=0; FEED_TRIES=0; FEED_AT=0
 
 feeds_stop() {
-  kill "$!" 2>/dev/null         # started just now, its pid not noted yet
-  for _p in "$MON_PID" "$INO_PID"; do [ -n "$_p" ] && kill "$_p" 2>/dev/null; done
+  stop_child "$!"               # started just now, its pid not noted yet
+  for _p in "$MON_PID" "$INO_PID"; do stop_child "$_p"; done
   feeds_clean
 }
 
@@ -100,7 +100,7 @@ elif [ -n "$BB" ] && "$BB" --list 2>/dev/null | grep -qx inotifyd; then INO_BIN=
 elif [ -x /system/bin/inotifyd ]; then INO_BIN=/system/bin/inotifyd; fi
 LOCK_OK=0       # 1 = the iptables lock file has reported since inotifyd started
 ino_start() { # <idle|on>: what is watched depends on whether a hotspot is on
-  if [ -n "$INO_PID" ]; then kill "$INO_PID" 2>/dev/null; INO_PID=""; fi
+  if [ -n "$INO_PID" ]; then stop_child "$INO_PID"; INO_PID=""; fi
   INO_FOR=$1; LOCK_OK=0
   [ -n "$INO_BIN" ] || return 1
   set -- "$DATA_DIR:wy"

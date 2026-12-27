@@ -10,8 +10,8 @@ if [ -f "$MODDIR/sh/common.sh" ] && [ -f "$MODDIR/sh/rules.sh" ]; then
   if [ -n "$_p" ]; then
     kill "$_p" 2>/dev/null
     _w=0
-    while kill -0 "$_p" 2>/dev/null && [ "$_w" -lt 50 ]; do sleep 0.1 2>/dev/null || sleep 1; _w=$((_w + 1)); done
-    kill -9 "$_p" 2>/dev/null
+    while is_watchdog "$_p" && [ "$_w" -lt 50 ]; do sleep 0.1 2>/dev/null || sleep 1; _w=$((_w + 1)); done
+    is_watchdog "$_p" && kill -9 "$_p" 2>/dev/null
   fi
   feeds_clean      # helpers left by a watchdog that had to be killed
   vhs_lock

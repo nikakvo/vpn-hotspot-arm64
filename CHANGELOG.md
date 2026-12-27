@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2
+
+VPN Hotspot stops only its own processes.
+
+* **Fixed: uninstalling the module could stop a process of another program** - Android gives the number of an ended process to another program, and the module trusted the number it had noted for its watchdog. Now every process is checked before it is stopped: it must belong to VPN Hotspot. The routing and the kill switch were not affected
+* **Fixed: another program could be taken for the module's watchdog** in the status
+
+---
+
 ## 1.1
 
 VPN Hotspot now sleeps while nothing changes.

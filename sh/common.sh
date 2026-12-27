@@ -681,10 +681,23 @@ feeds_clean() {
   rm -f "$FEEDS_FILE" "$EV_OK_FILE"
   unset _ft _fp
 }
+is_watchdog() { # <pid>: this module's service.sh, not another program with its old number
+  [ -n "$1" ] || return 1
+  case "$(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline")" in
+    *"$MODDIR/service.sh "* | */vpn-hotspot/service.sh\ *) return 0 ;;
+  esac
+  return 1
+}
+stop_child() { # <pid>: stop it if this shell started it and it still runs
+  [ -n "$1" ] && read -r _sc 2>/dev/null < "/proc/$1/stat" || return 0
+  _sc=${_sc##*) }; _sc=${_sc#* }
+  [ "${_sc%% *}" = $$ ] && kill "$1" 2>/dev/null
+  return 0
+}
 wd_pid() {
   _wp=""
   read -r _wp 2>/dev/null < "$WD_PIDFILE"
-  [ -n "$_wp" ] && kill -0 "$_wp" 2>/dev/null && echo "$_wp"
+  is_watchdog "$_wp" && echo "$_wp"
   unset _wp
 }
 # A settings change: the watchdog applies it at once (no settle wait).
