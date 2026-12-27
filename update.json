@@ -1,6 +1,6 @@
 {
-  "version": "1.0-r19",
-  "versionCode": 19,
-  "zipUrl": "https://github.com/nikakvo/vpn-hotspot-arm64/releases/download/v1.0-r19/vpn-hotspot-arm64-v1.0-r19.zip",
+  "version": "1.1",
+  "versionCode": 20,
+  "zipUrl": "https://github.com/nikakvo/vpn-hotspot-arm64/releases/download/v1.1/vpn-hotspot-arm64-v1.1.zip",
   "changelog": "https://raw.githubusercontent.com/nikakvo/vpn-hotspot-arm64/main/CHANGELOG.md"
 }
