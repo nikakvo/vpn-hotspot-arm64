@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/ARM64-only-fcee0a?style=flat-square" />
-  <img src="https://img.shields.io/badge/v1.0--r19-blue?style=flat-square" />
+  <img src="https://img.shields.io/badge/v1.1-blue?style=flat-square" />
   <img src="https://img.shields.io/badge/SukiSU%20%2F%20KernelSU%20%2F%20Magisk-compatible-brightgreen?style=flat-square" />
   <img src="https://img.shields.io/badge/WebUI-built%20in-fcee0a?style=flat-square" />
 </p>
@@ -47,6 +47,8 @@ VPN server → internet
 ```
 
 Per hotspot interface: routing rules at priority 20400–20600 (just above Android's own tethering rule at 21000), a firewall chain that lets devices out only through the VPN, NAT into the tunnel, an MSS clamp and an IPv6 block. A watchdog keeps it true through hotspot on/off, new subnets, VPN reconnects (new routing table each time), server switches, MTU changes and Android reordering the firewall.
+
+The watchdog sleeps until the system reports a change (tethering and VPN rules, interfaces, settings; while the hotspot is on also the firewall and WG Shield's tunnel). A new hotspot is blocked at once, the full setup follows when Android has settled. While the hotspot is on, the tunnel's traffic counters are looked at every 10 seconds and everything once every few minutes; with the hotspot off the module does next to nothing. Where the events do not work it checks everything every 10 seconds.
 
 ---
 
@@ -94,7 +96,7 @@ Settings are kept on update.
 | Settings | Route through VPN · kill switch · dead tunnel detection · VPN interface (auto / choose) · DNS fallback · Check now / Rebuild / Report |
 | Log | Filterable by level |
 
-The dashboard reads only what the watchdog already wrote - opening it costs nothing and never touches the firewall.
+The dashboard reads only what the watchdog already wrote - opening it costs little and never touches the firewall.
 
 ---
 

@@ -4,6 +4,15 @@
 
 MODDIR=${0%/*}
 . "$MODDIR/sh/common.sh"
+# What only reads (the open WebUI asks every 4 s) runs in the root manager's
+# busybox with its built-in programs, like the watchdog: in Android's sh every
+# small tool is a program of its own, the same poll takes several times the CPU
+case "$1" in poll | status | log)
+  if [ "$ASH_STANDALONE" != 1 ] && [ -n "$BB" ]; then
+    export ASH_STANDALONE=1
+    exec "$BB" sh "$MODDIR/ctl.sh" "$@"
+  fi ;;
+esac
 . "$MODDIR/sh/rules.sh"
 
 _yn() { if "$@" >/dev/null 2>&1; then echo 1; else echo 0; fi; }
@@ -21,12 +30,7 @@ cmd_status() {
   echo "watchdog=$([ -n "$_wp" ] && echo running || echo stopped)"
   _tk=""; read -r _tk 2>/dev/null < "$TICK_FILE"
   if [ -n "$_tk" ]; then echo "tick_age=$(( $(date +%s) - _tk ))"; else echo "tick_age="; fi
-  _mp=""; read -r _mp 2>/dev/null < "$MON_PIDFILE"
-  _ma=0
-  if [ -n "$_mp" ]; then _ma=1; for _p in $_mp; do kill -0 "$_p" 2>/dev/null || _ma=0; done; fi
-  echo "events=$([ "$_ma" = 1 ] && echo on || echo off)"
-  _ew=""; _en=""; read -r _ew _en 2>/dev/null < "$STATE_DIR/events"
-  if [ -n "$_ew" ] && [ $(( $(date +%s) - _ew )) -lt 60 ]; then echo "events_per_min=$_en"; else echo "events_per_min=0"; fi
+  if [ -n "$_wp" ] && [ -f "$EV_OK_FILE" ]; then echo "events=on"; else echo "events=off"; fi
   # rules (fresh check against the tables, not the cached state)
   vhs_snap; vhs_plan >/dev/null 2>&1; _expect
   _v=$(vhs_verify)
@@ -44,14 +48,34 @@ cmd_status() {
   lanc_keys
   echo "clients=$(vhs_clients | grep -c .)"
   echo "ok=1"
-  unset _since _ss _wp _tk _mp _ma _p _ew _en _v
+  unset _since _ss _wp _tk _v
+}
+
+# The watchdog's last status. With the hotspot off it does not follow the VPN
+# (there is nobody to protect), so the VPN is looked up here.
+poll_status() {
+  POLL_TETHERS=""; _pi=0
+  while IFS='=' read -r _k _v; do
+    [ -n "$_k" ] || continue
+    [ "$_k" = tethers ] && POLL_TETHERS=$_v
+    [ "$_k=$_v" = state=idle ] && _pi=1
+    if [ "$_pi" = 1 ]; then case "$_k" in vpn | vpn_source | wgs_tunnel | vpn_table | vpn_mtu) continue ;; esac; fi
+    echo "$_k=$_v"
+  done 2>/dev/null < "$STATUS_FILE"
+  if [ "$_pi" = 1 ]; then
+    _vs=""
+    if vpn_detect; then if [ -n "$WGS_TUNNEL" ]; then _vs=wg-shield; else _vs=android; fi; fi
+    echo "vpn=$VPN_IF"; echo "vpn_source=$_vs"; echo "wgs_tunnel=$WGS_TUNNEL"
+    echo "vpn_table=$VPN_TID"; echo "vpn_mtu=$VPN_MTU"
+  fi
+  unset _pi _k _v _vs
 }
 
 # Cheap snapshot for the WebUI, polled every few seconds: files only (the
 # watchdog's last pass + settings + clients). No iptables call, so the
 # page never competes with netd for the xtables lock.
 cmd_poll() {
-  cat "$STATUS_FILE" 2>/dev/null
+  poll_status
   for _k in $SETTINGS_KEYS; do echo "set_$_k=$(conf_get "$_k")"; done
   echo "version=$(sed -n 's/^version=//p' "$MODPROP" 2>/dev/null)"
   _since=""; read -r _since _ss 2>/dev/null < "$STATE_DIR/since"
@@ -61,21 +85,18 @@ cmd_poll() {
   echo "watchdog=$([ -n "$_wp" ] && echo running || echo stopped)"
   _tk=""; read -r _tk 2>/dev/null < "$TICK_FILE"
   if [ -n "$_tk" ]; then echo "tick_age=$(( $(date +%s) - _tk ))"; else echo "tick_age="; fi
-  _mp=""; read -r _mp 2>/dev/null < "$MON_PIDFILE"
-  _ma=0
-  if [ -n "$_mp" ]; then _ma=1; for _p in $_mp; do kill -0 "$_p" 2>/dev/null || _ma=0; done; fi
-  echo "events=$([ "$_ma" = 1 ] && echo on || echo off)"
+  if [ -n "$_wp" ] && [ -f "$EV_OK_FILE" ]; then echo "events=on"; else echo "events=off"; fi
   echo "dnscrypt=$(sibling_state dnscrypt-proxy-android)"
   echo "ipset=$(sibling_state ipset_arm64 ipset-arm64)"
   echo "wgshield=$(sibling_state wg-shield)"
   echo "wgshield_state=$(sed -n 's/^state=//p' "$(wgs_status_file)" 2>/dev/null | head -n 1)"
   lanc_keys
   _ti=""
-  for _e in $(sed -n 's/^tethers=//p' "$STATUS_FILE" 2>/dev/null); do _ti="$_ti ${_e%%=*}"; done
+  for _e in $POLL_TETHERS; do _ti="$_ti ${_e%%=*}"; done
   # shellcheck disable=SC2086
   [ -n "$_ti" ] && vhs_clients $_ti | while read -r _ci _cip _cm _cs; do echo "client=$_ci $_cip $_cm $_cs"; done
   echo "ok=1"
-  unset _k _since _ss _wp _tk _mp _ma _p _e _ti
+  unset _k _since _ss _wp _tk _e _ti
 }
 
 # Public exit address of the phone's traffic, one request on demand. The

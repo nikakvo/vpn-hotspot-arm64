@@ -657,8 +657,8 @@ function renderTunnel(st) {
   $('t-teth').className = 'v ' + (tl.length ? '' : 'm');
   $('t-since').textContent = st.since ? fmtDur(num(st.now) - num(st.since)) : '-';
   $('w-run').textContent = st.watchdog === 'running' ? 'yes' : 'NO'; $('w-run').className = 'v ' + (st.watchdog === 'running' ? '' : 'r');
-  $('w-ev').textContent = st.events === 'on' ? 'watching (reacts in ~2 s)' : 'off - every 10 s'; $('w-ev').className = 'v ' + (st.events === 'on' ? '' : 'a');
-  $('w-tick').textContent = st.tick_age !== '' ? st.tick_age + ' s ago' : '-';
+  $('w-ev').textContent = st.events === 'on' ? 'on - acts on changes' : 'off - every 10 s'; $('w-ev').className = 'v ' + (st.events === 'on' ? '' : 'a');
+  $('w-tick').textContent = st.tick_age !== '' && st.tick_age != null ? (num(st.tick_age) < 1 ? 'just now' : fmtDur(st.tick_age) + ' ago') : '-';
   $('foot-l').textContent = (st.version ? 'v' + st.version : '') + (EXEC_MODE === 'legacy' ? ' · sync' : '');
   $('hdr-ver').textContent = st.version ? 'v' + st.version : '';
   $('foot-info').textContent = st.state === 'vpn' ? 'kill switch ' + (st.set_KILL_SWITCH === '1' ? 'on' : 'off') : '';

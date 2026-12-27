@@ -360,7 +360,8 @@ vhs_teardown() {
 # or as its uid rule pointing at a table whose interface no longer exists.
 # Prints what was seen; nothing when netd looks settled.
 _netd_busy() {
-  if printf '%s\n' "$S_IR" | grep -q '\[detached\]'; then echo "detached VPN rules"; return 0; fi
+  # (our own rules for a hotspot that was just turned off look the same)
+  if printf '%s\n' "$S_IR" | grep -v '^20[3-6][05]0:' | grep -q '\[detached\]'; then echo "detached VPN rules"; return 0; fi
   for _nt in $(printf '%s\n' "$S_IR" | grep 'uidrange' | grep -v 'uidrange 0-0 ' | awk '{ print $NF }' | sort -u); do
     case "$_nt" in *[!0-9]*) _nn=$_nt ;; *) _nn=$(rt_name "$_nt") ;; esac
     # no name any more (netd already dropped it from its table list) or

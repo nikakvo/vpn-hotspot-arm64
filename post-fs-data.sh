@@ -9,5 +9,7 @@ MODDIR=${0%/*}
 layout_migrate
 mkdir -p "$STATE_DIR" "$LOGS_DIR"
 rm -rf "$LOCK_DIR"
-rm -f "$WD_PIDFILE" "$MON_PIDFILE" "$MON_FIFO" "$TICK_FILE" "$STATUS_FILE" \
-      "$APPLIED_FILE" "$IPT_WAIT_FILE" "$STATE_DIR/events" "$STATE_DIR/since" "$STATE_DIR/netd_busy" "$STATE_DIR/tunnel" "$STATE_DIR/last_vpn" "$STATE_DIR/iptr_wait"
+rm -f "$WD_PIDFILE" "$FEEDS_FILE" "$EV_FIFO" "$EV_OK_FILE" "$TICK_FILE" "$STATUS_FILE" \
+      "$APPLIED_FILE" "$IPT_WAIT_FILE" "$STATE_DIR/events" "$STATE_DIR/monitor.pid" "$STATE_DIR/monitor.fifo" "$STATE_DIR/since" "$STATE_DIR/netd_busy" "$STATE_DIR/tunnel" "$STATE_DIR/last_vpn" "$STATE_DIR/iptr_wait"
+# up to 1.0-r19 the files here were created writable for everyone
+chmod -R go-w "$DATA_DIR" 2>/dev/null

@@ -13,9 +13,7 @@ if [ -f "$MODDIR/sh/common.sh" ] && [ -f "$MODDIR/sh/rules.sh" ]; then
     while kill -0 "$_p" 2>/dev/null && [ "$_w" -lt 50 ]; do sleep 0.1 2>/dev/null || sleep 1; _w=$((_w + 1)); done
     kill -9 "$_p" 2>/dev/null
   fi
-  _m=""; read -r _m 2>/dev/null < "$MON_PIDFILE"
-  # shellcheck disable=SC2086
-  [ -n "$_m" ] && kill $_m 2>/dev/null
+  feeds_clean      # helpers left by a watchdog that had to be killed
   vhs_lock
   vhs_teardown
   vhs_unlock

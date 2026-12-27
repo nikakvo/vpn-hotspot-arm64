@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1
+
+VPN Hotspot now sleeps while nothing changes.
+
+* **Far less CPU in the background** - up to 1.0-r19 the module checked everything every 10 seconds, also with the hotspot off. Now the system tells it when something changed (hotspot, VPN, WG Shield, firewall, settings) and it sleeps in between. On the test phone, with the screen off, its use went from about 5 % of one CPU core to less than 0.1 % with the hotspot off, and from about 7.5 % to 0.9 % with it on
+* **A new hotspot is still blocked at once** and goes through the VPN about 2 seconds later. Rules that something else removed are put back within seconds
+* **Fixed: short interruptions for hotspot devices** when WG Shield was turned off by you and the phone's network changed
+* **Fixed: a needless wait of 6 seconds and a false warning in the log** when the hotspot was turned off
+* **Fixed: the log is trimmed while the phone runs**, not only at boot
+* **Fixed: no helper processes stay behind** when the module stops, and its files can no longer be changed by other programs
+* **Dashboard > Watchdog > Network events** shows whether the module acts on changes. Where the phone does not report them, it checks every 10 seconds as before
+
+---
+
 ## 1.0-r19
 
 One phone Back leaves Help.

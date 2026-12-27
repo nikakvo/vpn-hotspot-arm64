@@ -8,6 +8,7 @@
 # standalone mode (the root manager's service.sh / installer). No bashisms.
 
 MODULE_ID="vpn-hotspot"
+umask 022      # nothing here is writable for others
 MODDIR="${MODDIR:-/data/adb/modules/$MODULE_ID}"
 
 # ── Paths ────────────────────────────────────────────────────────────────────
@@ -31,8 +32,9 @@ LEGACY_LOG="/data/adb/vpn-hotspot.log"
 LEGACY_LAST_SRC="/data/adb/vpn-hotspot-last-source"
 
 WD_PIDFILE="$STATE_DIR/watchdog.pid"
-MON_PIDFILE="$STATE_DIR/monitor.pid"
-MON_FIFO="$STATE_DIR/monitor.fifo"
+FEEDS_FILE="$STATE_DIR/watchdog.feeds"   # pids of the watchdog's event helpers
+EV_FIFO="$STATE_DIR/events.fifo"         # every event is a line in here
+EV_OK_FILE="$STATE_DIR/ev_ok"            # there while the events work
 TICK_FILE="$STATE_DIR/tick"
 STATUS_FILE="$STATE_DIR/status"
 APPLIED_FILE="$STATE_DIR/applied"
@@ -41,9 +43,10 @@ LOCK_DIR="$STATE_DIR/lock"
 # netd's table-name file. Android's ip reads it, so rules print names.
 RT_TABLES="/data/misc/net/rt_tables"
 
-# Watchdog period. Network events (link, address, rule changes) wake it at
-# once; the tick only catches what produces no event (iptables changes).
-TICK=10
+# The watchdog sleeps until an event comes (service.sh). TICK is only the
+# pace of what has no event: the tunnel's byte counters while a hotspot is
+# on, and everything on a phone where the events do not work.
+TICK=${VHS_TICK:-10}
 # After a network event wait until it has been quiet this long (netd sends
 # bursts while a VPN or hotspot comes up), but never longer than SETTLE_MAX.
 SETTLE=2
@@ -124,11 +127,15 @@ _is_ipv4() {
   return $_r
 }
 
-conf_get() { # <KEY> -> value (default when missing or invalid)
-  _cv=$(sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n 1)
+conf_get() { # <KEY> -> value (default when missing or invalid); no program runs
+  _cv=""; _ck=""
+  while IFS='=' read -r _ck _cx || [ -n "$_ck" ]; do
+    [ "$_ck" = "$1" ] && _cv=$_cx
+    _ck=""
+  done 2>/dev/null < "$CONF"
   conf_valid "$1" "$_cv" || _cv=$(conf_default "$1")
   echo "$_cv"
-  unset _cv
+  unset _cv _ck _cx
 }
 
 conf_set() { # <KEY> <value>
@@ -165,9 +172,7 @@ log_info()  { _log_quiet && return 0; echo "$(_ts) [INFO] $*"  >> "$LOG"; }
 log_warn()  { _log_quiet && return 0; echo "$(_ts) [WARN] $*"  >> "$LOG"; }
 log_error() { _log_quiet && return 0; echo "$(_ts) [ERROR] $*" >> "$LOG"; }
 
-# Keep the last 1000 lines. Runs at boot and every few minutes in the
-# watchdog (the log used to be trimmed only at boot and grew until the next
-# reboot).
+# Keep the last 1000 lines. Runs at boot and with every full check.
 log_trim() {
   [ -f "$LOG" ] || return 0
   _lc=$(wc -l < "$LOG" 2>/dev/null)
@@ -184,6 +189,9 @@ log_clear() {
   : > "$LOG"
 }
 
+# Seconds since boot in NOW: a shell builtin, and no jumps when the clock is set
+set_now() { read -r NOW _ 2>/dev/null < /proc/uptime; NOW=${NOW%%.*}; }
+
 # ── Tools ────────────────────────────────────────────────────────────────────
 # ip: Android's iproute2, never busybox's applet. In busybox standalone mode
 # (service.sh) "ip" would be busybox's, which can neither print uidrange
@@ -196,6 +204,12 @@ if [ -z "$IP_BIN" ]; then
     case "$IP_BIN" in /*) ;; *) IP_BIN="" ;; esac
   fi
 fi
+# The root manager's busybox: inotifyd, and the shell ctl.sh runs in
+BB=""
+for _bb in /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox /data/adb/magisk/busybox; do
+  [ -x "$_bb" ] && { BB=$_bb; break; }
+done
+unset _bb
 ip() { [ -n "$IP_BIN" ] || return 127; "$IP_BIN" "$@"; }
 
 # iptables / ip6tables always wait for the xtables lock (-w). Without it a
@@ -547,38 +561,49 @@ _tun_probe() { # <iface>: any answer through the tunnel
 }
 
 # tunnel_health <iface> -> sets VPN_HEALTH (ok | dead). Only the watchdog
-# updates the record (VHS_HEALTH_UPDATE=1) - everything else just reads it,
-# so a status query never pings.
+# measures (VHS_HEALTH_UPDATE=1): it keeps the counters in H_* and writes
+# "<iface> <health>" when that changes. Everything else reads the file, so a
+# status query never pings. Without a probe no program runs.
+H_IF=""; H_RX=""; H_TX=""; H_AT=0; H_ST=ok; H_PROBED=0
 tunnel_health() {
   VPN_HEALTH=ok
-  [ "$(conf_get TUNNEL_CHECK)" = 1 ] || { rm -f "$TUNNEL_FILE"; return 0; }
-  _hi=""; _hr=""; _ht=""; _hs=""; _hh=""
-  read -r _hi _hr _ht _hs _hh 2>/dev/null < "$TUNNEL_FILE"
+  if [ "$(conf_get TUNNEL_CHECK)" != 1 ]; then rm -f "$TUNNEL_FILE"; H_IF=""; return 0; fi
   if [ "$VHS_HEALTH_UPDATE" != 1 ]; then
+    _hi=""; _hh=""
+    read -r _hi _hh 2>/dev/null < "$TUNNEL_FILE"
     [ "$_hi" = "$1" ] && [ -n "$_hh" ] && VPN_HEALTH=$_hh
-    unset _hi _hr _ht _hs _hh; return 0
+    unset _hi _hh; return 0
   fi
-  _rx=$(cat "/sys/class/net/$1/statistics/rx_bytes" 2>/dev/null)
-  _tx=$(cat "/sys/class/net/$1/statistics/tx_bytes" 2>/dev/null)
-  _now=$(date +%s)
-  if [ "$_hi" != "$1" ] || [ -z "$_hs" ]; then _hr=$_rx; _ht=$_tx; _hs=$_now; _hh=ok; fi
-  if [ "$_rx" != "$_hr" ]; then
-    _hs=$_now; VPN_HEALTH=ok                    # received something: alive
-    [ "$_hh" = dead ] && log_info "tunnel $1 answers again"
-  elif [ "$_hh" = dead ] || { [ "$_tx" != "$_ht" ] && [ $((_now - _hs)) -ge "$TUNNEL_SILENT" ]; }; then
-    if _tun_probe "$1"; then
-      VPN_HEALTH=ok; _hs=$_now
-      _rx=$(cat "/sys/class/net/$1/statistics/rx_bytes" 2>/dev/null)
-      [ "$_hh" = dead ] && log_info "tunnel $1 answers again"
-    else
-      VPN_HEALTH=dead
-      [ "$_hh" = dead ] || log_warn "tunnel $1 not responding (sending, nothing received for $((_now - _hs))s, probe failed)"
+  _rx=""; _tx=""
+  read -r _rx 2>/dev/null < "/sys/class/net/$1/statistics/rx_bytes"
+  read -r _tx 2>/dev/null < "/sys/class/net/$1/statistics/tx_bytes"
+  set_now
+  if [ "$H_IF" != "$1" ]; then H_IF=$1; H_RX=$_rx; H_TX=$_tx; H_AT=$NOW; H_ST=ok; H_PROBED=0; fi
+  _hw=$H_ST
+  if [ "$_rx" != "$H_RX" ]; then
+    H_AT=$NOW; H_ST=ok                          # received something: alive
+  elif [ "$H_ST" = dead ] || { [ "$_tx" != "$H_TX" ] && [ $((NOW - H_AT)) -ge "$TUNNEL_SILENT" ]; }; then
+    # asked a moment ago (the check before this pass): that answer counts
+    if [ "$H_PROBED" = 0 ] || [ $((NOW - H_PROBED)) -ge $((TICK - 1)) ]; then
+      if _tun_probe "$1"; then
+        H_ST=ok
+        read -r _rx 2>/dev/null < "/sys/class/net/$1/statistics/rx_bytes"
+      else
+        H_ST=dead
+      fi
+      _hs=$((NOW - H_AT)); set_now; H_PROBED=$NOW
+      [ "$H_ST" = ok ] && H_AT=$NOW
     fi
-  else
-    VPN_HEALTH=$_hh
   fi
-  echo "$1 $_rx $_tx $_hs $VPN_HEALTH" > "$TUNNEL_FILE" 2>/dev/null
-  unset _hi _hr _ht _hs _hh _rx _tx _now
+  H_RX=$_rx; H_TX=$_tx
+  if [ "$_hw" != "$H_ST" ]; then
+    if [ "$H_ST" = ok ]; then log_info "tunnel $1 answers again"
+    else log_warn "tunnel $1 not responding (sending, nothing received for ${_hs}s, probe failed)"; fi
+  fi
+  VPN_HEALTH=$H_ST
+  _hi=""; read -r _hi 2>/dev/null < "$TUNNEL_FILE"
+  [ "$_hi" = "$1 $H_ST" ] || echo "$1 $H_ST" > "$TUNNEL_FILE" 2>/dev/null
+  unset _hi _hw _hs _rx _tx
 }
 
 # Some local resolver already takes the phone's own DNS (dnscrypt-proxy or
@@ -630,16 +655,44 @@ lanc_keys() {
 }
 
 # ── Watchdog helpers ─────────────────────────────────────────────────────────
+# FEEDS_FILE: "<tag> <pid>" of the event helpers that run now. Android gives
+# the number of an ended process to another program, so ended ones are taken
+# out, and only what is really ours is ever stopped.
+feeds_forget() { # <tag>: before a new helper of this kind starts
+  [ -f "$FEEDS_FILE" ] || return 0
+  _fl=""
+  while read -r _ft _fp; do
+    [ "$_ft" = "$1" ] || _fl="$_fl$_ft $_fp
+"
+  done < "$FEEDS_FILE"
+  printf '%s' "$_fl" > "$FEEDS_FILE"
+  unset _fl _ft _fp
+}
+# Helpers left by a watchdog that was killed, not stopped
+feeds_clean() {
+  if [ -f "$FEEDS_FILE" ]; then
+    while read -r _ft _fp; do
+      case "$(tr '\0' ' ' 2>/dev/null < "/proc/$_fp/cmdline")" in
+        *"$MODDIR/service.sh"* | *"$IP_BIN monitor link address route rule"* | *inotifyd*"$DATA_DIR"*)
+          [ "$_fp" = $$ ] || kill "$_fp" 2>/dev/null ;;
+      esac
+    done < "$FEEDS_FILE"
+  fi
+  rm -f "$FEEDS_FILE" "$EV_OK_FILE"
+  unset _ft _fp
+}
 wd_pid() {
   _wp=""
   read -r _wp 2>/dev/null < "$WD_PIDFILE"
   [ -n "$_wp" ] && kill -0 "$_wp" 2>/dev/null && echo "$_wp"
   unset _wp
 }
-wake_watchdog() { _p=$(wd_pid); [ -n "$_p" ] && kill -USR1 "$_p" 2>/dev/null; unset _p; }
 # A settings change: the watchdog applies it at once (no settle wait).
 # Returns 1 when no watchdog runs - the caller applies it itself.
-apply_now() { _p=$(wd_pid); [ -n "$_p" ] && kill -USR2 "$_p" 2>/dev/null; _r=$?; unset _p; return $_r; }
+apply_now() {
+  [ -n "$(wd_pid)" ] && [ -p "$EV_FIFO" ] || return 1
+  echo wake 1<>"$EV_FIFO"      # opened read+write: never waits for a reader
+}
 
 # ── r15 layout migration ─────────────────────────────────────────────────────
 # First thing post-fs-data does. The installer only COPIED the settings into
