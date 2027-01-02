@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3
+
+VPN Hotspot no longer waits for nothing on newer Android versions.
+
+* **Fixed: a needless 6 second wait when the hotspot works without a VPN** - Android can keep separate network rules for single apps, seen on Android 17. The module took them for a VPN change that was not finished, waited 6 seconds and wrote a warning to the log. Connected devices were blocked during that time, nothing leaked
+
+---
+
 ## 1.2
 
 VPN Hotspot stops only its own processes.

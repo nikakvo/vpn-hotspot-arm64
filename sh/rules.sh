@@ -364,6 +364,9 @@ _netd_busy() {
   if printf '%s\n' "$S_IR" | grep -v '^20[3-6][05]0:' | grep -q '\[detached\]'; then echo "detached VPN rules"; return 0; fi
   for _nt in $(printf '%s\n' "$S_IR" | grep 'uidrange' | grep -v 'uidrange 0-0 ' | awk '{ print $NF }' | sort -u); do
     case "$_nt" in *[!0-9]*) _nn=$_nt ;; *) _nn=$(rt_name "$_nt") ;; esac
+    # <iface>_local = netd's table for the local routes of <iface>, used by
+    # its per-app network rules (pref 25000): the interface is <iface>
+    _nn=${_nn%_local}
     # no name any more (netd already dropped it from its table list) or
     # no interface: the network is half removed
     if [ -z "$_nn" ] || [ ! -d "/sys/class/net/$_nn" ]; then
